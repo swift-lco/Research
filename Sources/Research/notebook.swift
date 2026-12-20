@@ -1,0 +1,258 @@
+/// Every finding, statement and analysis of one body of research, with
+/// the rules that keep it honest. A site builds one notebook, asks it for
+/// `diagnostics` in its tests (none may be errors), and renders from it:
+/// the feeds, an item's grounds, and what cites it.
+public struct Notebook: Sendable, Codable {
+    public var findings: [Finding]
+    public var statements: [Statement]
+    public var analyses: [Analysis]
+
+    public init(
+        findings: [Finding] = [],
+        statements: [Statement] = [],
+        analyses: [Analysis] = []
+    ) {
+        self.findings = findings
+        self.statements = statements
+        self.analyses = analyses
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case findings, statements, analyses
+    }
+
+    /// A data file may hold any of the three lists.
+    public init(
+        from decoder: Decoder
+    ) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            findings: try c.decodeIfPresent([Finding].self, forKey: .findings) ?? [],
+            statements: try c.decodeIfPresent([Statement].self, forKey: .statements) ?? [],
+            analyses: try c.decodeIfPresent([Analysis].self, forKey: .analyses) ?? []
+        )
+    }
+
+    /// Several notebooks as one (a site's KNPV findings, its agents' files).
+    public static func merged(
+        _ notebooks: [Notebook]
+    ) -> Notebook {
+        Notebook(
+            findings: notebooks.flatMap(\.findings),
+            statements: notebooks.flatMap(\.statements),
+            analyses: notebooks.flatMap(\.analyses)
+        )
+    }
+
+    /// One item of any layer.
+    public enum Item: Sendable, Hashable {
+        case finding(Finding)
+        case statement(Statement)
+        case analysis(Analysis)
+
+        public var id: ResearchID {
+            switch self {
+            case .finding(let f): f.id
+            case .statement(let s): s.id
+            case .analysis(let a): a.id
+            }
+        }
+
+        public var provenance: Provenance {
+            switch self {
+            case .finding(let f): f.provenance
+            case .statement(let s): s.provenance
+            case .analysis(let a): a.provenance
+            }
+        }
+
+        /// An analysis has no review of its own: its author answers for it.
+        public var standing: Standing {
+            switch self {
+            case .finding(let f): f.standing
+            case .statement(let s): s.standing
+            case .analysis: .reviewed
+            }
+        }
+
+        /// What the item rests on.
+        public var cites: [ResearchID] {
+            switch self {
+            case .finding: []
+            case .statement(let s): s.grounds.map(\.target)
+            case .analysis(let a): a.cites
+            }
+        }
+    }
+
+    public var items: [Item] {
+        findings.map(Item.finding) + statements.map(Item.statement) + analyses.map(Item.analysis)
+    }
+
+    public subscript(
+        id: ResearchID
+    ) -> Item? {
+        index[id]
+    }
+
+    private var index: [ResearchID: Item] {
+        Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The items that cite `id`, in declaration order: its "cited by" and
+    /// "used in".
+    public func citations(
+        of id: ResearchID
+    ) -> [Item] {
+        items.filter { $0.cites.contains(id) }
+    }
+
+    /// The items for a feed, newest first; `machine` picks the agents'
+    /// work (true) or the people's (false), nil both.
+    public func feed(
+        machine: Bool? = nil
+    ) -> [Item] {
+        items
+            .filter { item in machine.map { $0 == item.provenance.author.isMachine } ?? true }
+            .enumerated()
+            .sorted { ($0.element.provenance.date, -$0.offset) > ($1.element.provenance.date, -$1.offset) }
+            .map(\.element)
+    }
+
+    // MARK: - the rules
+
+    public struct Diagnostic: Sendable, Hashable, CustomStringConvertible {
+        public enum Severity: String, Sendable, Hashable {
+            case error
+            case warning
+        }
+
+        public let severity: Severity
+        public let id: ResearchID
+        public let message: String
+
+        public var description: String {
+            "\(severity.rawValue): \(id): \(message)"
+        }
+    }
+
+    /// Every broken rule. `sources`, when given, is the set of reference
+    /// ids a finding may name.
+    ///
+    /// - ids are unique across the layers;
+    /// - every ground and citation resolves, nothing cites itself, and the
+    ///   statements' grounds have no cycle;
+    /// - every statement has a ground;
+    /// - an agent's finding quotes its source and has passed the checks
+    ///   before anything rests on it;
+    /// - an analysis is a person's, and cites an agent's statement only
+    ///   once a person has reviewed it;
+    /// - a superseded item names its resolving replacement;
+    /// - resting on a withdrawn or disputed item is a warning.
+    public func diagnostics(
+        sources: Set<String>? = nil
+    ) -> [Diagnostic] {
+        var found: [Diagnostic] = []
+        func error(_ id: ResearchID, _ message: String) { found.append(.init(severity: .error, id: id, message: message)) }
+        func warning(_ id: ResearchID, _ message: String) { found.append(.init(severity: .warning, id: id, message: message)) }
+
+        var seen: Set<ResearchID> = []
+        for item in items where !seen.insert(item.id).inserted {
+            error(item.id, "declared more than once")
+        }
+        let index = self.index
+
+        for finding in findings {
+            if let sources, !sources.contains(finding.source) {
+                error(finding.id, "names an unknown source \(finding.source)")
+            }
+            if finding.provenance.author.isMachine, finding.quote == nil {
+                error(finding.id, "an agent's finding must quote its source")
+            }
+        }
+
+        for item in items {
+            if case .statement(let s) = item, s.grounds.isEmpty {
+                error(s.id, "a statement needs at least one ground")
+            }
+            if case .analysis(let a) = item, a.provenance.author.isMachine {
+                error(a.id, "an analysis is a person's work, not an agent's")
+            }
+            for target in item.cites {
+                guard target != item.id else {
+                    error(item.id, "cites itself")
+                    continue
+                }
+                guard let cited = index[target] else {
+                    error(item.id, "cites \(target), which is not declared")
+                    continue
+                }
+                if case .analysis = cited {
+                    error(item.id, "cites the analysis \(target); analyses are cited by pages, not by items")
+                }
+                let standing = cited.standing
+                if cited.provenance.author.isMachine {
+                    if case .finding = cited, standing == .drafted {
+                        error(item.id, "rests on \(target), an agent's finding that has not passed the checks")
+                    }
+                    if case .analysis = item, case .statement = cited, standing != .reviewed {
+                        error(item.id, "cites \(target), an agent's statement no person has reviewed")
+                    }
+                }
+                if standing.isWithdrawn {
+                    warning(item.id, "rests on \(target), which is \(standing.rawValue)")
+                } else if standing == .disputed {
+                    warning(item.id, "rests on \(target), which is disputed")
+                }
+            }
+        }
+
+        for item in items {
+            let events: [ReviewEvent]
+            switch item {
+            case .finding(let f): events = f.review
+            case .statement(let s): events = s.review
+            case .analysis: events = []
+            }
+            for event in events where event.verdict == .superseded {
+                guard let replacement = event.replacement else {
+                    error(item.id, "superseded without naming its replacement")
+                    continue
+                }
+                if index[replacement] == nil {
+                    error(item.id, "superseded by \(replacement), which is not declared")
+                }
+            }
+        }
+
+        for cycle in cycles() {
+            error(cycle, "its grounds lead back to itself")
+        }
+        return found
+    }
+
+    /// Statements on a cycle of grounds (each reported once).
+    private func cycles() -> [ResearchID] {
+        let grounds = Dictionary(statements.map { ($0.id, $0.grounds.map(\.target)) }, uniquingKeysWith: { first, _ in first })
+        var state: [ResearchID: Bool] = [:]
+        var onCycle: Set<ResearchID> = []
+        func visit(_ id: ResearchID, _ path: [ResearchID]) {
+            if state[id] == false {
+                if let start = path.firstIndex(of: id) {
+                    onCycle.formUnion(path[start...])
+                }
+                return
+            }
+            if state[id] == true { return }
+            state[id] = false
+            for next in grounds[id] ?? [] where grounds[next] != nil {
+                visit(next, path + [id])
+            }
+            state[id] = true
+        }
+        for statement in statements {
+            visit(statement.id, [])
+        }
+        return statements.map(\.id).filter { onCycle.contains($0) }
+    }
+}
