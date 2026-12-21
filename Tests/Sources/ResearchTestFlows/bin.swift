@@ -19,8 +19,9 @@ enum ResearchTestCLI {
 
 enum ResearchTestSuite {
     static let person = Provenance(.human("A. Writer"), date: "2026-12-20")
-    static let assisted = Provenance(.assisted(human: "A. Writer", model: "model-x"), date: "2026-12-19")
-    static let agent = Provenance(.agent(model: "model-x", run: "run-1"), date: "2026-12-21")
+    static let model = try! Model(.init(provider: "Provider", name: "Model", generation: "1.0", identifier: "model-x"))
+    static let assisted = Provenance(.assisted(human: "A. Writer", model: model), date: "2026-12-19")
+    static let agent = Provenance(.agent(model: model, run: "run-1"), date: "2026-12-21")
     static let checked = QuoteCheck.event(date: "2026-12-21")
 
     static func finding(
@@ -71,6 +72,15 @@ enum ResearchTestSuite {
             for bad in ["", "Upper", ".lead", "with space", "a/b", String(repeating: "a", count: 121)] {
                 try Expect.true((try? ResearchID(bad)) == nil, "rejects \(bad.prefix(20))")
             }
+        }
+        Test("a model is complete, trimmed, and labelled") {
+            let model = try Model(.init(provider: " Provider ", name: "Flash", generation: "3", variant: "1017", identifier: " "))
+            try Expect.equal(model.provider, "Provider", "trimmed")
+            try Expect.equal(model.label, "Flash 3 (1017)", "label")
+            try Expect.true(model.identifier == nil, "blank identifier dropped")
+            try Expect.true((try? Model(.init(provider: "P", name: "", generation: "1"))) == nil, "rejects a nameless model")
+            let author = Provenance.Author.agent(model: model, run: "run-1")
+            try Expect.true(author.isMachine && author.human == nil && author.model == model, "agent")
         }
     }
 
@@ -210,7 +220,7 @@ enum ResearchTestSuite {
             let json = """
             {"statements": [{"id": "s.one", "kind": "hypothesis", "title": "T", "body": "B",
               "grounds": [{"target": "f.one", "relation": "supports"}], "confidence": "low",
-              "provenance": {"author": {"agent": {"model": "model-x", "run": "run-1"}}, "date": "2026-12-21"}}],
+              "provenance": {"author": {"agent": {"model": {"provider": "Provider", "name": "Model", "generation": "1.0", "identifier": "model-x"}, "run": "run-1"}}, "date": "2026-12-21"}}],
              "findings": [{"id": "f.one", "source": "rules.book", "title": "T", "claim": "C",
               "quote": {"text": "Q", "language": "nl"}, "provenance": {"author": {"human": {"_0": "A"}}, "date": "2026-12-20"}}]}
             """

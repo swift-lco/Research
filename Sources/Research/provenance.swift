@@ -6,10 +6,10 @@ public struct Provenance: Sendable, Hashable, Codable {
         case human(String)
         /// A person wrote it with a model's help (research, drafting); the
         /// person answers for it.
-        case assisted(human: String, model: String)
+        case assisted(human: String, model: Model)
         /// A research agent made it on its own (`run` names the run, for
         /// tracing it back).
-        case agent(model: String, run: String?)
+        case agent(model: Model, run: String?)
 
         /// Made without a person answering for it.
         public var isMachine: Bool {
@@ -19,8 +19,25 @@ public struct Provenance: Sendable, Hashable, Codable {
 
         /// Any model was involved.
         public var involvesModel: Bool {
-            if case .human = self { return false }
-            return true
+            model != nil
+        }
+
+        /// The model involved, if any.
+        public var model: Model? {
+            switch self {
+            case .human: nil
+            case .assisted(_, let model): model
+            case .agent(let model, _): model
+            }
+        }
+
+        /// The person who answers for it, if any.
+        public var human: String? {
+            switch self {
+            case .human(let name): name
+            case .assisted(let name, _): name
+            case .agent: nil
+            }
         }
     }
 
