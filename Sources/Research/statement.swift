@@ -40,6 +40,8 @@ public struct Statement: Sendable, Hashable, Codable, Identifiable {
         }
     }
 
+    /// How sure its author is, judged, not measured. `high` needs a
+    /// supporting ground that is strong evidence (see `Basis.isStrong`).
     public enum Confidence: String, Sendable, Hashable, Codable, CaseIterable {
         case low
         case medium
@@ -54,7 +56,7 @@ public struct Statement: Sendable, Hashable, Codable, Identifiable {
     /// For a correction: what is commonly assumed.
     public let assumption: String?
     public let grounds: [Ground]
-    public let confidence: Confidence?
+    public let confidence: Confidence
     /// Where it holds ("PH1 2025", "working-line Malinois").
     public let scope: String?
     public let provenance: Provenance
@@ -67,7 +69,7 @@ public struct Statement: Sendable, Hashable, Codable, Identifiable {
         body: String,
         assumption: String? = nil,
         grounds: [Ground],
-        confidence: Confidence? = nil,
+        confidence: Confidence,
         scope: String? = nil,
         provenance: Provenance,
         review: [ReviewEvent] = []
@@ -103,7 +105,7 @@ public struct Statement: Sendable, Hashable, Codable, Identifiable {
             body: try c.decode(String.self, forKey: .body),
             assumption: try c.decodeIfPresent(String.self, forKey: .assumption),
             grounds: try c.decode([Ground].self, forKey: .grounds),
-            confidence: try c.decodeIfPresent(Confidence.self, forKey: .confidence),
+            confidence: try c.decode(Confidence.self, forKey: .confidence),
             scope: try c.decodeIfPresent(String.self, forKey: .scope),
             provenance: try c.decode(Provenance.self, forKey: .provenance),
             review: try c.decodeIfPresent([ReviewEvent].self, forKey: .review) ?? []

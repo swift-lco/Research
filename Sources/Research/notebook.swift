@@ -147,8 +147,14 @@ public struct Notebook: Sendable, Codable {
     ///   before anything rests on it;
     /// - an analysis is a person's, and cites an agent's statement only
     ///   once a person has reviewed it;
-    /// - a superseded item names its resolving replacement;
-    /// - resting on a withdrawn or disputed item is a warning.
+    /// - an `inferred` finding quotes nothing (and is the one kind of
+    ///   finding an agent may make without a quote);
+    /// - a statement of high confidence has a supporting ground that is
+    ///   strong evidence, or another statement of high confidence;
+    /// - a superseded item names its resolving replacement, a correction
+    ///   says what it replaced, and a questioning, dispute, retraction or
+    ///   removal says why;
+    /// - resting on a withdrawn, disputed or questioned item is a warning.
     public func diagnostics(
         sources: Set<String>? = nil
     ) -> [Diagnostic] {
@@ -166,14 +172,30 @@ public struct Notebook: Sendable, Codable {
             if let sources, !sources.contains(finding.source) {
                 error(finding.id, "names an unknown source \(finding.source)")
             }
-            if finding.provenance.author.isMachine, finding.quote == nil {
+            if finding.provenance.author.isMachine, finding.quote == nil, finding.basis != .inferred {
                 error(finding.id, "an agent's finding must quote its source")
+            }
+            if finding.basis == .inferred, finding.quote != nil {
+                error(finding.id, "an inferred finding has no quote: what the source says in so many words is not inferred")
             }
         }
 
         for item in items {
             if case .statement(let s) = item, s.grounds.isEmpty {
                 error(s.id, "a statement needs at least one ground")
+            }
+            if case .statement(let s) = item, s.confidence == .high {
+                let carried = s.grounds.contains { ground in
+                    guard ground.relation == .supports, let cited = index[ground.target] else { return false }
+                    switch cited {
+                    case .finding(let f): return f.basis.isStrong
+                    case .statement(let other): return other.confidence == .high
+                    case .analysis: return false
+                    }
+                }
+                if !carried {
+                    error(s.id, "high confidence needs a supporting ground that is strong evidence")
+                }
             }
             if case .analysis(let a) = item, a.provenance.author.isMachine {
                 error(a.id, "an analysis is a person's work, not an agent's")
@@ -201,8 +223,8 @@ public struct Notebook: Sendable, Codable {
                 }
                 if standing.isWithdrawn {
                     warning(item.id, "rests on \(target), which is \(standing.rawValue)")
-                } else if standing == .disputed {
-                    warning(item.id, "rests on \(target), which is disputed")
+                } else if standing == .disputed || standing == .questioned {
+                    warning(item.id, "rests on \(target), which is \(standing.rawValue)")
                 }
             }
         }
@@ -213,6 +235,17 @@ public struct Notebook: Sendable, Codable {
             case .finding(let f): events = f.review
             case .statement(let s): events = s.review
             case .analysis: events = []
+            }
+            for event in events {
+                if event.verdict == .corrected, event.correction == nil {
+                    error(item.id, "corrected without saying what it replaced")
+                }
+                if event.verdict != .corrected, event.correction != nil {
+                    error(item.id, "a \(event.verdict.rawValue) event carries a correction")
+                }
+                if event.verdict.needsNote, (event.note ?? "").isEmpty {
+                    error(item.id, "\(event.verdict.rawValue) without a note saying why")
+                }
             }
             for event in events where event.verdict == .superseded {
                 guard let replacement = event.replacement else {

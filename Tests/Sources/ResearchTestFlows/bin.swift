@@ -28,18 +28,20 @@ enum ResearchTestSuite {
         _ id: ResearchID,
         by provenance: Provenance = assisted,
         quote: String? = "Een herhaald commando kost een punt.",
+        basis: Basis = .authoritative,
         review: [ReviewEvent] = []
     ) -> Finding {
-        Finding(id: id, source: "rules.book", title: "Repeat", claim: "A repeated command costs a point.", quote: quote.map { Quote($0, language: "nl") }, locator: "p. 4", provenance: provenance, review: review)
+        Finding(id: id, source: "rules.book", title: "Repeat", claim: "A repeated command costs a point.", quote: quote.map { Quote($0, language: "nl") }, locator: "p. 4", basis: basis, provenance: provenance, review: review)
     }
 
     static func statement(
         _ id: ResearchID,
         grounds: [Statement.Ground],
         by provenance: Provenance = assisted,
+        confidence: Statement.Confidence = .medium,
         review: [ReviewEvent] = []
     ) -> Statement {
-        Statement(id: id, kind: .correction, title: "Repeats", body: "Only the repeat costs.", assumption: "Every command costs.", grounds: grounds, provenance: provenance, review: review)
+        Statement(id: id, kind: .correction, title: "Repeats", body: "Only the repeat costs.", assumption: "Every command costs.", grounds: grounds, confidence: confidence, provenance: provenance, review: review)
     }
 
     static func errors(
@@ -96,6 +98,17 @@ enum ResearchTestSuite {
             // a later check does not undo a person's verdict
             try Expect.equal(Standing([.init(.disputed, by: "A", date: "2026-12-22"), .init(.checked, by: "c", date: "2026-12-23")]), .disputed, "disputed stays")
             try Expect.equal(Standing([.init(.agreed, by: "A", date: "2026-12-22"), .init(.retracted, by: "A", date: "2026-12-20")]), .retracted, "a withdrawal wins")
+        }
+
+        Test("questioned until a person settles it; removed is a withdrawal") {
+            let doubt = ReviewEvent(.questioned, by: "agent", date: "2026-12-22", note: "Two copies disagree.")
+            try Expect.equal(Standing([checked, doubt]), .questioned, "questioned")
+            try Expect.equal(Standing([doubt, .init(.agreed, by: "A", date: "2026-12-23")]), .reviewed, "settled by agreement")
+            try Expect.equal(Standing([doubt, .corrected(.source, field: "claim", previous: "Old.", by: "A", date: "2026-12-23")]), .reviewed, "settled by correction")
+            try Expect.equal(Standing([.init(.agreed, by: "A", date: "2026-12-21"), doubt]), .questioned, "a later doubt reopens it")
+            let removed = Standing([.init(.agreed, by: "A", date: "2026-12-21"), .init(.removed, by: "A", date: "2026-12-22", note: "Names a private person.")])
+            try Expect.equal(removed, .removed, "removed")
+            try Expect.true(removed.isWithdrawn && !Standing.questioned.isWithdrawn, "withdrawn")
         }
     }
 
@@ -171,6 +184,47 @@ enum ResearchTestSuite {
             try Expect.true(errors(notebook).contains("superseded without naming its replacement"), "replacement")
             try Expect.true(notebook.diagnostics().contains { $0.severity == .warning && $0.message == "rests on f.old, which is superseded" }, "warning")
         }
+
+        Test("a correction says what it replaced; doubts and withdrawals say why") {
+            let bare = finding("f.one", review: [.init(.corrected, by: "A", date: "2026-12-22", note: "Fixed.")])
+            try Expect.true(errors(Notebook(findings: [bare])).contains("corrected without saying what it replaced"), "bare correction")
+            let full = finding("f.one", review: [.corrected(.transcription, field: "claim", previous: "A repeated command costs two points.", by: "A", date: "2026-12-22")])
+            try Expect.equal(errors(Notebook(findings: [full])), [], "correction with its previous wording")
+            try Expect.equal(full.review.first?.correction?.previous, "A repeated command costs two points.", "previous kept")
+
+            for verdict in [ReviewEvent.Verdict.questioned, .disputed, .retracted, .removed] {
+                let silent = finding("f.one", review: [.init(verdict, by: "A", date: "2026-12-22")])
+                try Expect.true(errors(Notebook(findings: [silent])).contains("\(verdict.rawValue) without a note saying why"), "\(verdict.rawValue) needs a note")
+            }
+            let misplaced = finding("f.one", review: [ReviewEvent(.agreed, by: "A", date: "2026-12-22", correction: Correction(.source, field: "claim", previous: "x"))])
+            try Expect.true(errors(Notebook(findings: [misplaced])).contains("a agreed event carries a correction"), "correction only on corrected")
+
+            let questioned = finding("f.one", review: [.init(.questioned, by: "agent", date: "2026-12-22", note: "Two copies disagree.")])
+            let resting = Notebook(findings: [questioned], statements: [statement("s.one", grounds: [.init("f.one")])])
+            try Expect.true(resting.diagnostics().contains { $0.severity == .warning && $0.message == "rests on f.one, which is questioned" }, "resting on a questioned item warns")
+        }
+
+        Test("basis: inferred has no quote; high confidence needs strong evidence") {
+            let inferredQuoted = Notebook(findings: [finding("f.one", basis: .inferred)])
+            try Expect.true(errors(inferredQuoted).contains { $0.hasPrefix("an inferred finding has no quote") }, "inferred with a quote")
+            let agentInferred = Notebook(findings: [finding("f.sum", by: agent, quote: nil, basis: .inferred, review: [checked])])
+            try Expect.equal(errors(agentInferred), [], "an agent may infer without a quote")
+
+            let weak = Notebook(findings: [finding("f.club", basis: .secondary), finding("f.sum", quote: nil, basis: .inferred)],
+                statements: [statement("s.one", grounds: [.init("f.club"), .init("f.sum")], confidence: .high)])
+            try Expect.true(errors(weak).contains("high confidence needs a supporting ground that is strong evidence"), "high on weak evidence")
+            let context = Notebook(findings: [finding("f.one"), finding("f.club", basis: .secondary)],
+                statements: [statement("s.one", grounds: [.init("f.club"), .init("f.one", .context)], confidence: .high)])
+            try Expect.true(errors(context).contains("high confidence needs a supporting ground that is strong evidence"), "context does not carry it")
+            let strong = Notebook(findings: [finding("f.one"), finding("f.club", basis: .secondary)],
+                statements: [
+                    statement("s.one", grounds: [.init("f.club"), .init("f.one")], confidence: .high),
+                    statement("s.two", grounds: [.init("s.one")], confidence: .high),
+                    statement("s.three", grounds: [.init("f.club")], confidence: .medium),
+                ])
+            try Expect.equal(errors(strong), [], "strong evidence, or a statement of high confidence")
+            try Expect.true(Basis.allCases.filter(\.isStrong) == [.authoritative, .translation, .contemporary, .scholarly, .minutes], "strong bases")
+        }
     }
 
     static let feedSuite = TestSuite(
@@ -222,7 +276,7 @@ enum ResearchTestSuite {
               "grounds": [{"target": "f.one", "relation": "supports"}], "confidence": "low",
               "provenance": {"author": {"agent": {"model": {"provider": "Provider", "name": "Model", "generation": "1.0", "identifier": "model-x"}, "run": "run-1"}}, "date": "2026-12-21"}}],
              "findings": [{"id": "f.one", "source": "rules.book", "title": "T", "claim": "C",
-              "quote": {"text": "Q", "language": "nl"}, "provenance": {"author": {"human": {"_0": "A"}}, "date": "2026-12-20"}}]}
+              "quote": {"text": "Q", "language": "nl"}, "basis": "authoritative", "provenance": {"author": {"human": {"_0": "A"}}, "date": "2026-12-20"}}]}
             """
             let notebook = try JSONDecoder().decode(Notebook.self, from: Data(json.utf8))
             try Expect.equal(notebook.statements.first?.provenance.author.isMachine, true, "agent")
@@ -230,6 +284,11 @@ enum ResearchTestSuite {
             try Expect.equal(notebook.analyses.count, 0, "analyses default")
             let again = try JSONDecoder().decode(Notebook.self, from: JSONEncoder().encode(notebook))
             try Expect.equal(again.statements, notebook.statements, "round trip")
+
+            let unsure = json.replacingOccurrences(of: ", \"confidence\": \"low\"", with: "")
+            try Expect.true((try? JSONDecoder().decode(Notebook.self, from: Data(unsure.utf8))) == nil, "a statement without confidence is rejected")
+            let baseless = json.replacingOccurrences(of: "\"basis\": \"authoritative\", ", with: "")
+            try Expect.true((try? JSONDecoder().decode(Notebook.self, from: Data(baseless.utf8))) == nil, "a finding without basis is rejected")
 
             let bad = json.replacingOccurrences(of: "\"s.one\"", with: "\"S One\"")
             try Expect.true((try? JSONDecoder().decode(Notebook.self, from: Data(bad.utf8))) == nil, "bad id")
