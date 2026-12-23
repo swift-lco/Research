@@ -302,6 +302,11 @@ enum ResearchTestSuite {
             let baseless = json.replacingOccurrences(of: "\"basis\": \"authoritative\", ", with: "")
             try Expect.true((try? JSONDecoder().decode(Notebook.self, from: Data(baseless.utf8))) == nil, "a finding without basis is rejected")
 
+            try Expect.equal(notebook.findings.first?.quote?.shown, "Q", "a quote shows unless withheld")
+            let held = Quote("Les mots du règlement.", language: "fr", withheld: true)
+            try Expect.true(held.shown == nil && held.text == "Les mots du règlement.", "a withheld quote keeps its words, shows none")
+            try Expect.equal(try JSONDecoder().decode(Quote.self, from: JSONEncoder().encode(held)), held, "withheld round-trips")
+
             let bad = json.replacingOccurrences(of: "\"s.one\"", with: "\"S One\"")
             try Expect.true((try? JSONDecoder().decode(Notebook.self, from: Data(bad.utf8))) == nil, "bad id")
         }

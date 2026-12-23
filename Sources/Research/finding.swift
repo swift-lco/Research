@@ -3,13 +3,40 @@ public struct Quote: Sendable, Hashable, Codable {
     public let text: String
     /// BCP 47 ("nl", "en").
     public let language: String?
+    /// Held and checked, but not shown: the source's terms, or the share
+    /// of it the words would reproduce, do not allow printing them. The
+    /// finding still rests on the words; a page shows the claim and where
+    /// the source says it.
+    public let withheld: Bool
 
     public init(
         _ text: String,
-        language: String? = nil
+        language: String? = nil,
+        withheld: Bool = false
     ) {
         self.text = text
         self.language = language
+        self.withheld = withheld
+    }
+
+    /// The words a page may print: nil when withheld.
+    public var shown: String? {
+        withheld ? nil : text
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case text, language, withheld
+    }
+
+    public init(
+        from decoder: Decoder
+    ) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            try c.decode(String.self, forKey: .text),
+            language: try c.decodeIfPresent(String.self, forKey: .language),
+            withheld: try c.decodeIfPresent(Bool.self, forKey: .withheld) ?? false
+        )
     }
 }
 
