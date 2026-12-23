@@ -221,6 +221,9 @@ enum ResearchTestSuite {
             try Expect.true(errors(inferredQuoted).contains { $0.hasPrefix("an inferred finding has no quote") }, "inferred with a quote")
             let agentInferred = Notebook(findings: [finding("f.sum", by: agent, quote: nil, basis: .inferred, review: [checked])])
             try Expect.equal(errors(agentInferred), [], "an agent may infer without a quote")
+            let onInference = Notebook(findings: [finding("f.sum", by: agent, quote: nil, basis: .inferred)], statements: [statement("s.one", grounds: [.init("f.sum")])])
+            try Expect.equal(errors(onInference), [], "resting on an agent's inference is not an error")
+            try Expect.true(onInference.diagnostics().contains { $0.severity == .warning && $0.message == "rests on f.sum, an agent's inference that nothing has checked" }, "but it warns")
 
             let weak = Notebook(findings: [finding("f.club", basis: .secondary), finding("f.sum", quote: nil, basis: .inferred)],
                 statements: [statement("s.one", grounds: [.init("f.club"), .init("f.sum")], confidence: .high)])

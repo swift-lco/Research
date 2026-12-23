@@ -162,7 +162,8 @@ public struct Notebook: Sendable, Codable {
     ///   statements' grounds have no cycle;
     /// - every statement has a ground;
     /// - an agent's finding quotes its source and has passed the checks
-    ///   before anything rests on it;
+    ///   before anything rests on it (resting on an agent's inference,
+    ///   which has no quote to check, is a warning);
     /// - an analysis is a person's, and cites an agent's statement only
     ///   once a person has reviewed it;
     /// - an `inferred` finding quotes nothing (and is the one kind of
@@ -232,8 +233,13 @@ public struct Notebook: Sendable, Codable {
                 }
                 let standing = cited.standing
                 if cited.provenance.author.isMachine {
-                    if case .finding = cited, standing == .drafted {
-                        error(item.id, "rests on \(target), an agent's finding that has not passed the checks")
+                    if case .finding(let found) = cited, standing == .drafted {
+                        if found.basis == .inferred {
+                            // nothing of the source's to check it against
+                            warning(item.id, "rests on \(target), an agent's inference that nothing has checked")
+                        } else {
+                            error(item.id, "rests on \(target), an agent's finding that has not passed the checks")
+                        }
                     }
                     if case .analysis = item, case .statement = cited, standing != .reviewed {
                         error(item.id, "cites \(target), an agent's statement no person has reviewed")
