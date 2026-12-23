@@ -44,6 +44,24 @@ public struct Notebook: Sendable, Codable {
         )
     }
 
+    /// The notebook as it may be shown: an item that was removed keeps
+    /// its id, source, provenance and review, so its address still answers
+    /// and says why, but its words are gone (title, claim, quote, body).
+    /// Build pages from this, never from the raw notebook.
+    public var redactingRemoved: Notebook {
+        Notebook(
+            findings: findings.map { finding in
+                guard finding.standing == .removed else { return finding }
+                return Finding(id: finding.id, source: finding.source, title: "Removed finding", claim: "", basis: finding.basis, provenance: finding.provenance, review: finding.review)
+            },
+            statements: statements.map { statement in
+                guard statement.standing == .removed else { return statement }
+                return Statement(id: statement.id, kind: statement.kind, title: "Removed statement", body: "", grounds: statement.grounds, confidence: statement.confidence, provenance: statement.provenance, review: statement.review)
+            },
+            analyses: analyses
+        )
+    }
+
     /// One item of any layer.
     public enum Item: Sendable, Hashable {
         case finding(Finding)

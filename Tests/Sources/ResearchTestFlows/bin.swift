@@ -204,6 +204,18 @@ enum ResearchTestSuite {
             try Expect.true(resting.diagnostics().contains { $0.severity == .warning && $0.message == "rests on f.one, which is questioned" }, "resting on a questioned item warns")
         }
 
+        Test("a removed item keeps its address and its reasons, not its words") {
+            let gone = finding("f.gone", review: [.init(.removed, by: "A", date: "2026-12-22", note: "Names a private person.")])
+            let said = statement("s.gone", grounds: [.init("f.one")], review: [.init(.removed, by: "A", date: "2026-12-22", note: "Rights.")])
+            let shown = Notebook(findings: [finding("f.one"), gone], statements: [said]).redactingRemoved
+            try Expect.equal(shown.findings.map(\.id.raw), ["f.one", "f.gone"], "ids kept")
+            try Expect.equal(shown.findings[0], finding("f.one"), "others untouched")
+            try Expect.true(shown.findings[1].claim.isEmpty && shown.findings[1].quote == nil && shown.findings[1].locator == nil && shown.findings[1].title == "Removed finding", "finding's words gone")
+            try Expect.equal(shown.findings[1].review.last?.note, "Names a private person.", "reason kept")
+            try Expect.true(shown.statements[0].body.isEmpty && shown.statements[0].assumption == nil && shown.statements[0].title == "Removed statement", "statement's words gone")
+            try Expect.equal(shown.statements[0].standing, .removed, "still removed")
+        }
+
         Test("basis: inferred has no quote; high confidence needs strong evidence") {
             let inferredQuoted = Notebook(findings: [finding("f.one", basis: .inferred)])
             try Expect.true(errors(inferredQuoted).contains { $0.hasPrefix("an inferred finding has no quote") }, "inferred with a quote")
