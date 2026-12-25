@@ -15,14 +15,14 @@ let package = Package(
     ],
     dependencies: [
         .package(path: ".."),
-        .package(url: "https://github.com/swift-tooling/Testing.git", branch: "master"),
+        .package(url: "https://github.com/swift-tooling/TestFlows.git", branch: "master"),
     ],
     targets: [
         .executableTarget(
             name: "ResearchTestFlows",
             dependencies: [
                 .product(name: "Research", package: "Research"),
-                .product(name: "Testing", package: "Testing"),
+                .product(name: "TestFlows", package: "TestFlows"),
             ]
         ),
     ]
